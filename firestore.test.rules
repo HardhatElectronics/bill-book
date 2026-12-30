@@ -1,0 +1,19 @@
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{db}/documents {
+    // Only these two people can see or change anything. Put their login emails here (small letters).
+    function member() { return request.auth != null && request.auth.token.email in ['a@test.in', 'b@test.in']; }
+    match /bills/{id} {
+      allow read: if member();
+      allow create, update: if member() && request.resource.data.id == id && (resource == null || (request.resource.data.no == resource.data.no && resource.data.status != 'cancelled'));
+      allow delete: if false; // GST bills are cancelled, never deleted
+    }
+    match /quotes/{id} {
+      allow read: if member();
+      allow create, update: if member() && request.resource.data.id == id && (resource == null || request.resource.data.no == resource.data.no);
+      allow delete: if false;
+    }
+    match /settings/{id} { allow read, create, update: if member(); }
+    match /customers/{id} { allow read, write: if member(); }
+  }
+}
