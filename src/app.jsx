@@ -4,6 +4,8 @@ import { STATES, RATES, calc, problems, gstinOk, fyOf, billNo, today, dmy, money
 import * as S from './store.js'
 import { fetchProducts, loadCatalog, saveCatalog, savePhotos } from './shopify.js'
 import { drawBill, toPdf } from './draw.js'
+import { match } from './match.js'
+import { canScan, readBill, scanError } from './scan.js'
 
 const DEMO = __DEMO__
 // Name and GSTIN given by Anand; address, phone and warranty terms from the store's published policies (27-12-2026).
@@ -135,6 +137,36 @@ function Bills({ go, say, quote }) {
     </div></>
 }
 
+// Photo of a handwritten bill: pick, black out private parts with a finger, then send it to be read.
+function Scan({ cat, onRead }) {
+  const [src, setSrc] = useState(null), [busy, setBusy] = useState(false), [err, setErr] = useState(''), cv = useRef(), pen = useRef(null)
+  const load = async e => {
+    const f = e.target.files[0]; e.target.value = ''; if (!f) return
+    setErr('')
+    try { setSrc(await createImageBitmap(f)) } catch { setErr('Yeh photo khul nahi rahi. Doosri photo chunein.') }
+  }
+  const paint = () => { const c = cv.current, k = Math.min(1, 1800 / Math.max(src.width, src.height)); c.width = Math.round(src.width * k); c.height = Math.round(src.height * k); c.getContext('2d').drawImage(src, 0, 0, c.width, c.height) }
+  useEffect(() => { if (src) paint() }, [src])
+  const at = e => { const r = cv.current.getBoundingClientRect(), k = cv.current.width / r.width; return [(e.clientX - r.left) * k, (e.clientY - r.top) * k, 26 * k] }
+  const draw = e => { if (!pen.current || busy) return; const [x, y, w] = at(e), g = cv.current.getContext('2d'); g.strokeStyle = '#000'; g.lineWidth = w; g.lineCap = 'round'; g.beginPath(); g.moveTo(...pen.current); g.lineTo(x, y); g.stroke(); pen.current = [x, y] }
+  const send = async () => {
+    if (!navigator.onLine) return setErr('Internet nahi mil raha. Photo padhne ke liye internet chahiye.')
+    setBusy(true); setErr('')
+    try {
+      const url = cv.current.toDataURL('image/jpeg', .85), r = await readBill(url.split(',')[1], cat), items = match(r.items, cat)
+      if (!items.length) throw Error('empty')
+      onRead(items, r.total, url); setSrc(null)
+    } catch (e) { setErr(scanError(e)) }
+    setBusy(false)
+  }
+  return <div class="scan">
+    {!src ? <><p><b>Haath se likha bill hai?</b> Uski photo se items khud bhar jayenge.</p><div class="sb"><label class="btn">Photo kheenchein<input id="cam" type="file" accept="image/*" capture="environment" onChange={load} /></label><label class="btn">Gallery se chunein<input id="gal" type="file" accept="image/*" onChange={load} /></label></div></>
+      : <><p>Photo Google ke AI ko jayegi. <b>Customer ka naam, phone ya pata ho to us par ungli ghisein</b>, wo kaala ho jayega.</p>
+        <canvas ref={cv} onPointerDown={e => { if (busy) return; e.currentTarget.setPointerCapture(e.pointerId); const [x, y] = at(e); pen.current = [x, y]; draw(e) }} onPointerMove={draw} onPointerUp={() => { pen.current = null }} onPointerCancel={() => { pen.current = null }} />
+        <div class="sb"><button class="pri" id="read" disabled={busy} onClick={send}>{busy ? 'Padh raha hai…' : 'Bill padhein'}</button><button disabled={busy} onClick={paint}>Kaala hatayein</button><button disabled={busy} onClick={() => { setSrc(null); setErr('') }}>Rehne dein</button></div></>}
+    {err && <p class="err" role="alert">{err}</p>}</div>
+}
+
 function Editor({ shop, tax, custs, cat, say, go, letter, edit, conv, kind, user }) {
   const quote = kind === 'quote', draft = quote ? DRAFT + '-quote' : DRAFT, keep = !edit && !conv, copy = x => JSON.parse(JSON.stringify(x))
   const [b, setB] = useState(() => edit ? { ...copy(edit), full: false } : conv ? { ...blank(shop, kind), buyer: copy(conv.buyer), lines: copy(conv.lines), inclusive: conv.inclusive, ship: conv.ship ? copy(conv.ship) : null, shipAmt: conv.shipAmt || '', shipInc: conv.shipInc ?? true, note: conv.note } : { ...blank(shop, kind), ...ls.get(draft), kind }), [q, setQ] = useState(''), [errs, setErrs] = useState([])
@@ -146,16 +178,29 @@ function Editor({ shop, tax, custs, cat, say, go, letter, edit, conv, kind, user
   const hits = useMemo(() => q.trim() ? find(cat, q) : [], [q, cat])
   const pics = useMemo(() => new Map(cat.flatMap(p => p.v.map(v => [v.id, v.img || p.img]))), [cat])
   const add = ({ p, v }) => { setErrs([]); setB(x => x.lines.some(l => l.vid === v.id) ? x : { ...x, lines: [...x.lines, { vid: v.id, pid: p.id, name: p.t + (v.t ? ' - ' + v.t : ''), qty: 1, unit: 'pcs', price: v.p, inc: incFor(tax, shop, p.id), disc: '', ...taxFor(tax, shop, p.id, p.ty) }] }) }
-  const step = (vid, d) => { setErrs([]); setB(x => ({ ...x, lines: x.lines.flatMap(l => l.vid !== vid ? [l] : +l.qty + d > 0 ? [{ ...l, qty: +l.qty + d }] : []) })) }
+  const step = (vid, d) => { setErrs([]); setB(x => ({ ...x, lines: x.lines.flatMap((l, i) => i !== x.lines.findIndex(l => l.vid === vid) ? [l] : +l.qty + d > 0 ? [{ ...l, qty: +l.qty + d }] : []) })) }
+  const lineOf = ({ p, v }) => ({ vid: v.id, pid: p.id, name: p.t + (v.t ? ' - ' + v.t : ''), unit: 'pcs', price: v.p, inc: incFor(tax, shop, p.id), ...taxFor(tax, shop, p.id, p.ty) })
+  const own = { pid: '', unit: 'pcs', inc: shop.inclusive !== false, hsn: shop.hsn || '', rate: shop.rate ?? 18 }
+  const [photo, setPhoto] = useState(null)
+  const onRead = (items, total, url) => {
+    const add = items.map((x, i) => ({ ...(x.hit ? lineOf(x.hit) : { ...own, vid: 'x' + Date.now() + i, name: x.name, price: '' }), qty: x.qty, disc: '', ...(x.rate != null ? { price: x.rate } : {}),
+      ph: { t: x.text, sure: x.sure, noQty: x.noQty, r: x.rate, name: x.name, o: x.opts.map(o => [o.p.id, o.v.id]) } }))
+    up({ lines: [...b.lines, ...add] }); setPhoto({ url, total: +total || 0, n: add.length })
+  }
+  const choose = (i, k) => {
+    const l = b.lines[i], [pid, vid] = k.split('/'), p = cat.find(p => p.id === pid), v = p?.v.find(v => v.id === vid)
+    line(i, { ...(v ? lineOf({ p, v }) : { ...own, vid: 'x' + Date.now(), name: l.ph.name, price: '' }), ...(l.ph.r != null ? { price: l.ph.r } : {}), ph: { ...l.ph, sure: true } })
+  }
+  const optName = ([pid, vid]) => { const p = cat.find(p => p.id === pid), v = p?.v.find(v => v.id === vid); return v ? p.t + (v.t ? ' - ' + v.t : '') + ' · ₹' + money(v.p * 100) : '' }
   const again = () => { setQ(''); document.getElementById('pq').focus() }
   const pick = name => { const c = custs.find(c => c.name === name); c ? up({ ship: c.ship || null, buyer: { name: c.name, phone: c.phone || '', gstin: c.gstin || '', addr: c.addr || '', state: c.state || shop.state } }) : buyer({ name }) }
   const save = () => {
-    const e = problems({ ...b, from }, t); if (!letter && !edit) e.push('Is phone ka bill series abhi nahi mila. Ek baar internet on karke app kholein.')
+    const e = problems({ ...b, from }, t); b.lines.forEach((l, i) => { if (l.ph && !l.ph.sure) e.push(`Item ${i + 1}: photo se milakar "Sahi hai" dabayein.`) }); if (!letter && !edit) e.push('Is phone ka bill series abhi nahi mila. Ek baar internet on karke app kholein.')
     if (e.length) { setErrs(e); return }
     const u = b.buyer; let id, no, base
     if (edit) { id = edit.id; no = edit.no; base = { status: edit.status, by: edit.by, at: edit.at, editedBy: user.email, editedAt: Date.now() } }
     else { const fy = fyOf(b.date), s = S.nextSeq(quote ? 'Q' + fy : fy); no = billNo((quote ? 'Q' : '') + s.letter, fy, s.n); id = no.replaceAll('/', '-'); base = { status: 'ok', by: user.email, at: Date.now() } }
-    const bill = { id, no, kind, ...(quote ? { valid: b.valid || '', ...(edit?.billNo ? { billNo: edit.billNo } : {}) } : conv ? { quoteNo: conv.no } : edit?.quoteNo ? { quoteNo: edit.quoteNo } : {}), ...base, date: b.date, from, buyer: { ...u, name: u.name.trim() }, ship: b.ship || null, shipAmt: +b.shipAmt || 0, shipInc: b.shipInc !== false, inclusive: b.inclusive, lines: b.lines.map(l => ({ ...l, inc: l.inc ?? b.inclusive, cost: l.pid ? l.cost ?? costOf(tax, l.pid, l.vid, l.rate) : l.cost == null || l.cost === '' ? null : +l.cost, qty: +l.qty, price: +l.price, disc: +l.disc || 0, hsn: String(l.hsn || '') })), paid: quote ? 0 : b.full ? t.grand / 100 : +b.paid || 0, mode: b.mode, note: b.note }
+    const bill = { id, no, kind, ...(quote ? { valid: b.valid || '', ...(edit?.billNo ? { billNo: edit.billNo } : {}) } : conv ? { quoteNo: conv.no } : edit?.quoteNo ? { quoteNo: edit.quoteNo } : {}), ...base, date: b.date, from, buyer: { ...u, name: u.name.trim() }, ship: b.ship || null, shipAmt: +b.shipAmt || 0, shipInc: b.shipInc !== false, inclusive: b.inclusive, lines: b.lines.map(({ ph, ...l }) => ({ ...l, inc: l.inc ?? b.inclusive, cost: l.pid ? l.cost ?? costOf(tax, l.pid, l.vid, l.rate) : l.cost == null || l.cost === '' ? null : +l.cost, qty: +l.qty, price: +l.price, disc: +l.disc || 0, hsn: String(l.hsn || '') })), paid: quote ? 0 : b.full ? t.grand / 100 : +b.paid || 0, mode: b.mode, note: b.note }
     S.saveBill(bill)
     if (conv) S.patchBill(conv, { billNo: no })
     const key = (u.gstin || u.phone || u.name).trim().toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '-').slice(0, 80)
@@ -182,12 +227,17 @@ function Editor({ shop, tax, custs, cat, say, go, letter, edit, conv, kind, user
       {b.ship && b.ship.state !== b.buyer.state && <p class="note">Shipping state aur place of supply alag hain. GST abhi {STATES[b.buyer.state]} ke hisaab se lag raha hai. Maal customer khud ke liye mangwa raha hai to aam taur par place of supply shipping wala state hota hai. <button class="link" onClick={() => buyer({ state: b.ship.state })}>{STATES[b.ship.state]} karein</button></p>}
     </section>
     <section><h2>Items</h2>
+      {canScan && !edit && !conv && <Scan cat={cat} onRead={onRead} />}
       <div class="srch"><input id="pq" type="search" placeholder={cat.length ? 'Product dhoondhein' : 'Product list abhi khaali hai'} aria-label="Product dhoondhein" autocomplete="off" value={q} onFocus={e => e.target.select()} onInput={e => setQ(e.target.value)} />
         {q.trim() && <><ul class="hits">{hits.slice(0, 40).map(x => { const l = b.lines.find(l => l.vid === x.v.id), nm = x.p.t + (x.v.t ? ' ' + x.v.t : ''); return <li key={x.v.id} class={l ? 'in-bill' : ''}><Pic src={x.v.img || x.p.img} /><span class="nmx">{x.p.t}{x.v.t && <small>{x.v.t}</small>}<b>₹{money(x.v.p * 100)}</b></span>
           {l ? <span class="step"><button aria-label={nm + ' kam karein'} onClick={() => step(x.v.id, -1)}>−</button><output aria-label="Qty">{l.qty}</output><button aria-label={nm + ' zyada karein'} onClick={() => step(x.v.id, 1)}>+</button></span> : <button class="add" aria-label={nm + ' add karein'} onClick={() => add(x)}>+ Add</button>}</li> })}{!hits.length && <li class="none">Nahi mila. Neeche "Apna item" se jod sakte hain.</li>}{hits.length > 40 && <li class="none">Aur {hits.length - 40} mile, thoda aur likhein.</li>}</ul>
           <div class="hb"><span>{b.lines.length ? b.lines.length + ' item jud gaye' : 'Abhi koi item nahi juda'}</span><button onClick={again}>Dusra dhoondhein</button><button class="pri" onClick={() => setQ('')}>Ho gaya</button></div></>}</div>
-      <ol class="lines">{b.lines.map((l, i) => <li key={l.vid || i}>
+      {photo && <div class="note"><p><b>Photo se {photo.n} item bhare.</b> AI galti kar sakta hai, isliye har item ki quantity aur rate photo se milaayein.{photo.total > 0 && Math.abs(photo.total * 100 - t.grand) > 100 && <> Photo me total ₹{money(photo.total * 100)} likha hai, bill abhi ₹{money(t.grand)} ka ban raha hai.</>}</p><img class="shot" src={photo.url} alt="Haath se likha bill" /><button onClick={() => setPhoto(null)}>Photo hatayein</button></div>}
+      <ol class="lines">{b.lines.map((l, i) => <li key={(l.vid || '') + i} class={l.ph && !l.ph.sure ? 'chk1' : ''}>
         <div class="top">{l.pid && <Pic src={pics.get(l.vid)} />}<textarea id={'n' + i} class="nm" rows="2" aria-label="Item ka naam" value={l.name} onInput={e => line(i, { name: e.target.value })} /><button class="x" aria-label="Hatayein" onClick={() => up({ lines: b.lines.filter((_, j) => j !== i) })}>×</button></div>
+        {l.ph && <div class="ph1"><p>Photo me likha: <b>{l.ph.t}</b>{l.ph.noQty && ' (quantity saaf nahi thi)'}</p>
+          {l.ph.o.length > 0 && <select aria-label={`Item ${i + 1} ka product`} value={l.pid ? l.pid + '/' + l.vid : ''} onChange={e => choose(i, e.target.value)}><option value="">List me nahi hai, apna item</option>{l.ph.o.map(o => <option value={o.join('/')}>{optName(o)}</option>)}</select>}
+          {!l.ph.sure && <button class="ok1" onClick={() => line(i, { ph: { ...l.ph, sure: true } })}>Sahi hai</button>}</div>}
         <div class="nums">
           <Field label="Qty" id={'q' + i}><span class="step"><button aria-label="Kam" onClick={() => line(i, { qty: Math.max(1, +l.qty - 1) })}>−</button><input id={'q' + i} inputmode="decimal" value={l.qty} onInput={e => line(i, { qty: e.target.value })} /><button aria-label="Zyada" onClick={() => line(i, { qty: +l.qty + 1 })}>+</button></span></Field>
           <Field label="Rate (₹)" id={'r' + i} inputmode="decimal" value={l.price} onInput={e => line(i, { price: e.target.value })} />
