@@ -155,7 +155,7 @@ function Scan({ cat, onRead }) {
     try {
       const url = cv.current.toDataURL('image/jpeg', .85), r = await readBill(url.split(',')[1], cat), items = match(r.items, cat)
       if (!items.length) throw Error('empty')
-      onRead(items, r.total, url); setSrc(null)
+      onRead(items, r.total, url, r.why); setSrc(null)
     } catch (e) { setErr(scanError(e)) }
     setBusy(false)
   }
@@ -164,7 +164,7 @@ function Scan({ cat, onRead }) {
       : <><p>Photo Google ke AI ko jayegi. <b>Customer ka naam, phone ya pata ho to us par ungli ghisein</b>, wo kaala ho jayega.</p>
         <canvas ref={cv} onPointerDown={e => { if (busy) return; e.currentTarget.setPointerCapture(e.pointerId); const [x, y] = at(e); pen.current = [x, y]; draw(e) }} onPointerMove={draw} onPointerUp={() => { pen.current = null }} onPointerCancel={() => { pen.current = null }} />
         <div class="sb"><button class="pri" id="read" disabled={busy} onClick={send}>{busy ? 'Padh raha hai…' : 'Bill padhein'}</button><button disabled={busy} onClick={paint}>Kaala hatayein</button><button disabled={busy} onClick={() => { setSrc(null); setErr('') }}>Rehne dein</button></div></>}
-    {err && <p class="err" role="alert">{err}</p>}</div>
+    {err && <p class="err" role="alert" style="overflow-wrap:anywhere">{err}</p>}</div>
 }
 
 function Editor({ shop, tax, custs, cat, say, go, letter, edit, conv, kind, user }) {
@@ -182,10 +182,10 @@ function Editor({ shop, tax, custs, cat, say, go, letter, edit, conv, kind, user
   const lineOf = ({ p, v }) => ({ vid: v.id, pid: p.id, name: p.t + (v.t ? ' - ' + v.t : ''), unit: 'pcs', price: v.p, inc: incFor(tax, shop, p.id), ...taxFor(tax, shop, p.id, p.ty) })
   const own = { pid: '', unit: 'pcs', inc: shop.inclusive !== false, hsn: shop.hsn || '', rate: shop.rate ?? 18 }
   const [photo, setPhoto] = useState(null)
-  const onRead = (items, total, url) => {
+  const onRead = (items, total, url, why) => {
     const add = items.map((x, i) => ({ ...(x.hit ? lineOf(x.hit) : { ...own, vid: 'x' + Date.now() + i, name: x.name, price: '' }), qty: x.qty, disc: '', ...(x.rate != null ? { price: x.rate } : {}),
       ph: { t: x.text, sure: x.sure, noQty: x.noQty, r: x.rate, name: x.name, o: x.opts.map(o => [o.p.id, o.v.id]) } }))
-    up({ lines: [...b.lines, ...add] }); setPhoto({ url, total: +total || 0, n: add.length })
+    up({ lines: [...b.lines, ...add] }); setPhoto({ url, total: +total || 0, n: add.length, why })
   }
   const choose = (i, k) => {
     const l = b.lines[i], [pid, vid] = k.split('/'), p = cat.find(p => p.id === pid), v = p?.v.find(v => v.id === vid)
@@ -232,7 +232,7 @@ function Editor({ shop, tax, custs, cat, say, go, letter, edit, conv, kind, user
         {q.trim() && <><ul class="hits">{hits.slice(0, 40).map(x => { const l = b.lines.find(l => l.vid === x.v.id), nm = x.p.t + (x.v.t ? ' ' + x.v.t : ''); return <li key={x.v.id} class={l ? 'in-bill' : ''}><Pic src={x.v.img || x.p.img} /><span class="nmx">{x.p.t}{x.v.t && <small>{x.v.t}</small>}<b>₹{money(x.v.p * 100)}</b></span>
           {l ? <span class="step"><button aria-label={nm + ' kam karein'} onClick={() => step(x.v.id, -1)}>−</button><output aria-label="Qty">{l.qty}</output><button aria-label={nm + ' zyada karein'} onClick={() => step(x.v.id, 1)}>+</button></span> : <button class="add" aria-label={nm + ' add karein'} onClick={() => add(x)}>+ Add</button>}</li> })}{!hits.length && <li class="none">Nahi mila. Neeche "Apna item" se jod sakte hain.</li>}{hits.length > 40 && <li class="none">Aur {hits.length - 40} mile, thoda aur likhein.</li>}</ul>
           <div class="hb"><span>{b.lines.length ? b.lines.length + ' item jud gaye' : 'Abhi koi item nahi juda'}</span><button onClick={again}>Dusra dhoondhein</button><button class="pri" onClick={() => setQ('')}>Ho gaya</button></div></>}</div>
-      {photo && <div class="note"><p><b>Photo se {photo.n} item bhare.</b> AI galti kar sakta hai, isliye har item ki quantity aur rate photo se milaayein.{photo.total > 0 && Math.abs(photo.total * 100 - t.grand) > 100 && <> Photo me total ₹{money(photo.total * 100)} likha hai, bill abhi ₹{money(t.grand)} ka ban raha hai.</>}</p><img class="shot" src={photo.url} alt="Haath se likha bill" /><button onClick={() => setPhoto(null)}>Photo hatayein</button></div>}
+      {photo && <div class="note"><p><b>Photo se {photo.n} item bhare.</b> AI galti kar sakta hai, isliye har item ki quantity aur rate photo se milaayein.{photo.total > 0 && Math.abs(photo.total * 100 - t.grand) > 100 && <> Photo me total ₹{money(photo.total * 100)} likha hai, bill abhi ₹{money(t.grand)} ka ban raha hai.</>}</p>{photo.why && <p class="hint">Pehla AI model nahi chala: {photo.why}</p>}<img class="shot" src={photo.url} alt="Haath se likha bill" /><button onClick={() => setPhoto(null)}>Photo hatayein</button></div>}
       <ol class="lines">{b.lines.map((l, i) => <li key={(l.vid || '') + i} class={l.ph && !l.ph.sure ? 'chk1' : ''}>
         <div class="top">{l.pid && <Pic src={pics.get(l.vid)} />}<textarea id={'n' + i} class="nm" rows="2" aria-label="Item ka naam" value={l.name} onInput={e => line(i, { name: e.target.value })} /><button class="x" aria-label="Hatayein" onClick={() => up({ lines: b.lines.filter((_, j) => j !== i) })}>×</button></div>
         {l.ph && <div class="ph1"><p>Photo me likha: <b>{l.ph.t}</b>{l.ph.noQty && ' (quantity saaf nahi thi)'}</p>

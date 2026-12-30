@@ -26,21 +26,33 @@ List every item line in order. Copy numbers exactly; if a quantity, rate or amou
 For product, give the number of the matching product in this list only if you are confident it is the same item, otherwise 0.
 Products:
 ${list.map((p, i) => i + 1 + '. ' + p.t).join('\n')}`
+// The second try is plainer on purpose (no answer shape, no thinking setting), so a refused setting cannot stop both.
+const tries = [
+  { model: MODELS[0], generationConfig: { responseMimeType: 'application/json', responseSchema: schema, thinkingConfig: { thinkingLevel: 'LOW' } } },
+  { model: MODELS[1], generationConfig: { responseMimeType: 'application/json' }, plain: true }
+]
+const SHAPE = '\nAnswer with JSON only: {"items":[{"text":"line exactly as written","name":"clear item name","qty":number|null,"rate":price of one piece|null,"amount":line total|null,"product":number from the list or 0,"option":"size or option written, or empty"}],"total":number|null}'
+const short = e => String(e?.message || e).replace(/https?:\/\/\S+/g, '').replace(/\s+/g, ' ').trim().slice(0, 220)
 export async function readBill(jpegBase64, list) {
-  let last
-  for (const model of MODELS) {
+  const why = []
+  for (const { model, generationConfig, plain } of tries) {
     try {
-      const m = getGenerativeModel(start(), { model, generationConfig: { responseMimeType: 'application/json', responseSchema: schema } }, { timeout: 60000 })
-      const r = await m.generateContent([{ inlineData: { mimeType: 'image/jpeg', data: jpegBase64 } }, prompt(list)])
-      return JSON.parse(r.response.text())
-    } catch (e) { last = e; console.warn(model, e?.message); if (!/429|quota|RESOURCE_EXHAUSTED|50[03]|overloaded|404/i.test(e?.message || '')) break }
+      const m = getGenerativeModel(start(), { model, generationConfig }, { timeout: plain ? 90000 : 45000 })
+      const r = await m.generateContent([{ inlineData: { mimeType: 'image/jpeg', data: jpegBase64 } }, prompt(list) + (plain ? SHAPE : '')])
+      const t = r.response.text(), j = JSON.parse(t.slice(t.indexOf('{'), t.lastIndexOf('}') + 1))
+      if (!Array.isArray(j.items)) throw Error('jawab adhoora: ' + t.slice(0, 80))
+      return { ...j, why: why.join(' | ') }
+    } catch (e) { why.push(model + ': ' + short(e)); console.warn(why.at(-1)) }
   }
-  throw last
+  throw Error(why.join(' | '))
 }
+// The real reason is always shown in small print, so a screenshot is enough to find the cause.
 export const scanError = e => {
-  const m = String(e?.message || e)
-  if (!navigator.onLine || /fetch-error|Failed to fetch|network/i.test(m) && !/\[\d{3}/.test(m)) return 'Internet nahi mil raha. Photo padhne ke liye internet chahiye.'
-  if (/429|quota|RESOURCE_EXHAUSTED/i.test(m)) return 'Google ki free limit abhi poori ho gayi hai. Thodi der baad try karein, ya items haath se jodein.'
-  if (/app-?check|recaptcha|401|403/i.test(m)) return 'Google AI ne photo lene se mana kiya. Setting check karni hogi: ' + m.slice(0, 160)
-  return 'Photo padhi nahi ja saki. Saaf roshni me seedhi photo lekar dobara try karein.'
+  const m = String(e?.message || e), d = ' (Kaaran: ' + m.slice(0, 480) + ')'
+  if (!navigator.onLine) return 'Internet nahi mil raha. Photo padhne ke liye internet chahiye.'
+  if (m === 'empty') return 'Is photo me koi item nahi mila. Poora bill dikhe aisi photo lekar dobara try karein.'
+  if (/\[40[13]|app-?check|recaptcha/i.test(m)) return 'Google AI ne photo lene se mana kiya, setting check karni hogi.' + d
+  if (/\[429|quota|RESOURCE_EXHAUSTED/i.test(m)) return 'Google ki free limit abhi poori ho gayi hai. Thodi der baad try karein, ya items haath se jodein.' + d
+  if (/timeout|abort/i.test(m)) return 'Google AI ne bahut der lagayi. Ek baar dobara try karein.' + d
+  return 'Google AI se sahi jawab nahi mila. Ek baar dobara try karein.' + d
 }
