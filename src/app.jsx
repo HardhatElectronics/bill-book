@@ -278,14 +278,21 @@ function BillView({ first, go, say, cat }) {
   const file = () => pdf.current && new File([pdf.current], name, { type: 'application/pdf' })
   const run = f => async () => { if (!pdf.current) return say('PDF ban raha hai, ek second…'); try { await f() } catch (e) { if (e.name !== 'AbortError' && e.code !== 'declined') say('Nahi ho paya: ' + (e.message || e.code)) } }
   const canShare = !DEMO && navigator.canShare?.({ files: [new File(['x'], 'x.pdf', { type: 'application/pdf' })] })
+  // WhatsApp links cannot carry a file. The share sheet can; where there is none (most computers), save the PDF and open the chat.
+  const send = async () => {
+    if (canShare) return navigator.share({ files: [file()], title: b.no, text: msg })
+    const w = window.open(`https://wa.me/${wa}?text=${encodeURIComponent(msg)}`, '_blank'); await saveFile(pdf.current, name)
+    say(w ? 'PDF download ho gaya. WhatsApp me 📎 dabakar yeh PDF lagayein.' : 'PDF download ho gaya. WhatsApp kholkar yeh PDF bhej dein.')
+  }
   return <div class="in bv"><div class="bar"><h1>{b.no}</h1><span class={dead || (!quote && left > 0) ? 'due' : ''}>{dead ? 'Cancelled' : quote ? (b.billNo ? 'Bill ban gaya: ' + b.billNo : 'Quotation') : left > 0 ? `Baaki ₹${money(left)}` : 'Paid'}</span></div>
-    <div class="bar">{canShare && <button class="pri" onClick={run(() => navigator.share({ files: [file()], title: b.no, text: msg }))}>WhatsApp par PDF bhejein</button>}
-      {wa && !dead && <a class="btn" target="_blank" rel="noopener" href={`https://wa.me/${wa}?text=${encodeURIComponent(msg)}`}>WhatsApp message</a>}
+    <div class="bar">{!DEMO && <button class="pri" onClick={run(send)}>WhatsApp par PDF bhejein</button>}
+      {wa && !dead && <a class="btn" target="_blank" rel="noopener" href={`https://wa.me/${wa}?text=${encodeURIComponent(msg)}`}>Sirf message (bina PDF)</a>}
       {quote && !dead && !b.billNo && <button class="pri" onClick={() => go('new', { conv: b })}>Iska bill banayein</button>}
-      <button class={canShare ? '' : 'pri'} onClick={run(() => saveFile(pdf.current, name))}>PDF download</button>
+      <button class={DEMO ? 'pri' : ''} onClick={run(() => saveFile(pdf.current, name))}>PDF download</button>
       {!DEMO && <button onClick={() => print()}>Print</button>}
       {!dead && <><button onClick={() => go(quote ? 'newq' : 'new', { edit: b })}>Badlein</button>{!quote && left > 0 && <button onClick={() => S.patchBill(b, { paid: t.grand / 100 })}>Paisa mil gaya</button>}<button onClick={() => setAsk(true)}>Cancel karein</button></>}
       {!quote && <select id="copy" aria-label="Copy" value={copy} onChange={e => setCopy(e.target.value)}>{COPIES.map(c => <option>{c}</option>)}</select>}</div>
+    {canShare && <p class="hint">PDF bhejne ke liye button dabayein, WhatsApp chunein, phir customer chunein.{wa && ' Customer list me na mile to pehle "Sirf message" se unki chat shuru karein.'}</p>}
     {ask && <div class="note"><p>{b.no} cancel karein? Number wapas use nahi hoga aur yeh undo nahi hota.</p><div class="bar"><button class="pri" onClick={() => { S.patchBill(b, { status: 'cancelled' }); setAsk(false) }}>Haan, cancel</button><button onClick={() => setAsk(false)}>Nahi</button></div></div>}
     <div class="paper">{imgs.map((s, i) => <img src={s} alt={`Bill ${b.no} page ${i + 1}`} />)}</div></div>
 }
