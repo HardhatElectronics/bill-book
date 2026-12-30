@@ -130,11 +130,9 @@ function Editor({ shop, tax, custs, cat, say, go, letter, edit, conv, kind, user
   const from = edit ? edit.from : { name: shop.name, legal: shop.legal || '', addr: shop.addr, state: shop.state, gstin: shop.gstin, phone: shop.phone, email: shop.email, bank: shop.bank, terms: shop.terms }
   const t = useMemo(() => calc({ ...b, from }), [b, shop])
   const hits = useMemo(() => q.trim() ? find(cat, q) : [], [q, cat])
-  const add = ({ p, v }) => {
-    const i = b.lines.findIndex(l => l.vid === v.id)
-    if (i >= 0) line(i, { qty: +b.lines[i].qty + 1 })
-    else up({ lines: [...b.lines, { vid: v.id, pid: p.id, name: p.t + (v.t ? ' - ' + v.t : ''), qty: 1, unit: 'pcs', price: v.p, inc: incFor(tax, shop, p.id), disc: '', ...taxFor(tax, shop, p.id, p.ty) }] })
-  }
+  const add = ({ p, v }) => { setErrs([]); setB(x => x.lines.some(l => l.vid === v.id) ? x : { ...x, lines: [...x.lines, { vid: v.id, pid: p.id, name: p.t + (v.t ? ' - ' + v.t : ''), qty: 1, unit: 'pcs', price: v.p, inc: incFor(tax, shop, p.id), disc: '', ...taxFor(tax, shop, p.id, p.ty) }] }) }
+  const step = (vid, d) => { setErrs([]); setB(x => ({ ...x, lines: x.lines.flatMap(l => l.vid !== vid ? [l] : +l.qty + d > 0 ? [{ ...l, qty: +l.qty + d }] : []) })) }
+  const again = () => { setQ(''); document.getElementById('pq').focus() }
   const pick = name => { const c = custs.find(c => c.name === name); c ? up({ ship: c.ship || null, buyer: { name: c.name, phone: c.phone || '', gstin: c.gstin || '', addr: c.addr || '', state: c.state || shop.state } }) : buyer({ name }) }
   const save = () => {
     const e = problems({ ...b, from }, t); if (!letter && !edit) e.push('Is phone ka bill series abhi nahi mila. Ek baar internet on karke app kholein.')
@@ -169,8 +167,10 @@ function Editor({ shop, tax, custs, cat, say, go, letter, edit, conv, kind, user
       {b.ship && b.ship.state !== b.buyer.state && <p class="note">Shipping state aur place of supply alag hain. GST abhi {STATES[b.buyer.state]} ke hisaab se lag raha hai. Maal customer khud ke liye mangwa raha hai to aam taur par place of supply shipping wala state hota hai. <button class="link" onClick={() => buyer({ state: b.ship.state })}>{STATES[b.ship.state]} karein</button></p>}
     </section>
     <section><h2>Items</h2>
-      <div class="srch"><input id="pq" type="search" placeholder={cat.length ? 'Product dhoondhein' : 'Product list abhi khaali hai'} aria-label="Product dhoondhein" autocomplete="off" value={q} onInput={e => setQ(e.target.value)} />
-        {q.trim() && <ul class="hits">{hits.slice(0, 40).map(x => <li><button onClick={() => add(x)}><span>{x.p.t}{x.v.t && <small>{x.v.t}</small>}</span><b>₹{money(x.v.p * 100)}</b></button></li>)}{!hits.length && <li class="none">Nahi mila. Neeche "Apna item" se jod sakte hain.</li>}{hits.length > 40 && <li class="none">Aur {hits.length - 40} mile, thoda aur likhein.</li>}</ul>}</div>
+      <div class="srch"><input id="pq" type="search" placeholder={cat.length ? 'Product dhoondhein' : 'Product list abhi khaali hai'} aria-label="Product dhoondhein" autocomplete="off" value={q} onFocus={e => e.target.select()} onInput={e => setQ(e.target.value)} />
+        {q.trim() && <><ul class="hits">{hits.slice(0, 40).map(x => { const l = b.lines.find(l => l.vid === x.v.id), nm = x.p.t + (x.v.t ? ' ' + x.v.t : ''); return <li key={x.v.id} class={l ? 'in-bill' : ''}><span>{x.p.t}{x.v.t && <small>{x.v.t}</small>}<b>₹{money(x.v.p * 100)}</b></span>
+          {l ? <span class="step"><button aria-label={nm + ' kam karein'} onClick={() => step(x.v.id, -1)}>−</button><output aria-label="Qty">{l.qty}</output><button aria-label={nm + ' zyada karein'} onClick={() => step(x.v.id, 1)}>+</button></span> : <button class="add" aria-label={nm + ' add karein'} onClick={() => add(x)}>+ Add</button>}</li> })}{!hits.length && <li class="none">Nahi mila. Neeche "Apna item" se jod sakte hain.</li>}{hits.length > 40 && <li class="none">Aur {hits.length - 40} mile, thoda aur likhein.</li>}</ul>
+          <div class="hb"><span>{b.lines.length ? b.lines.length + ' item jud gaye' : 'Abhi koi item nahi juda'}</span><button onClick={again}>Dusra dhoondhein</button><button class="pri" onClick={() => setQ('')}>Ho gaya</button></div></>}</div>
       <ol class="lines">{b.lines.map((l, i) => <li key={l.vid || i}>
         <div class="top"><textarea id={'n' + i} class="nm" rows="2" aria-label="Item ka naam" value={l.name} onInput={e => line(i, { name: e.target.value })} /><button class="x" aria-label="Hatayein" onClick={() => up({ lines: b.lines.filter((_, j) => j !== i) })}>×</button></div>
         <div class="nums">

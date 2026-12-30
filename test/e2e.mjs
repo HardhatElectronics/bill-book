@@ -28,7 +28,7 @@ await nav(a, 'Products'); await a.waitForSelector('text=53 products is device pa
 await a.fill('#hsn-t0', '8543'); await a.locator('.rows li').first().locator('button').click()
 const B = await person('b@test.in', { width: 1200, height: 850 }), b = B.p
 await nav(b, 'Settings'); await b.waitForSelector('b:text-is("B")'); assert.equal(await b.inputValue('#sg'), '27AAPFU0939F1ZV'); ok('second user sees settings, gets series B')
-const bill = async (p, name, q, state) => { await nav(p, 'Naya bill'); await p.fill('#cn', name); if (state) await p.selectOption('#cs', state); for (const x of q) { await p.fill('#pq', x); await p.locator('.hits button').first().click() } await p.fill('#pq', '') }
+const bill = async (p, name, q, state) => { await nav(p, 'Naya bill'); await p.fill('#cn', name); if (state) await p.selectOption('#cs', state); for (const x of q) { await p.fill('#pq', x); await p.locator('.hits .add').first().click() } await p.fill('#pq', '') }
 await bill(a, 'Ramesh Traders', ['SZ-2000', 'chaser 10']); assert.equal(await a.inputValue('#h0'), '8543'); await shot(a, 'phone-new', { fullPage: true })
 await a.click('#save'); await a.waitForSelector('h1:text-is("A/26-27/0001")'); await a.waitForSelector('.paper img'); ok('bill saved, HSN from category')
 await nav(b, 'Bills'); await b.waitForSelector('text=Ramesh Traders'); ok('user B sees user A bill live')
@@ -51,7 +51,7 @@ await nav(b, 'Bills'); const [cs] = await Promise.all([b.waitForEvent('download'
 // product edit reaches the other user, and per-item GST choice reaches the quotation
 await nav(b, 'Products'); await b.fill('#prq', 'DMX'); await b.locator('.ph').first().click(); await b.fill('#en4', 'DMX Controller'); await b.selectOption('#ei4', '0'); await b.locator('.pe input[id^=ep]').first().fill('1000'); await b.click('.pe >> text=Save karein'); await shot(b, 'desk-products')
 await nav(a2, 'Products'); await a2.fill('#prq', 'DMX Controller'); await a2.waitForSelector('.ph >> text=GST alag'); await a2.locator('.ph').first().click(); await shot(a2, 'phone-product-edit', { fullPage: true }); ok('product edit reaches other user')
-await A.c.setOffline(true); await nav(a2, 'Quotation'); await a2.click('text=Nayi quotation'); await a2.fill('#cn', 'Quote Kumar'); await a2.fill('#cp', '98765 43210'); await a2.check('#sh'); await a2.fill('#sha', 'Shop 12, Main Market, Lucknow 226001'); await a2.selectOption('#shs', '09'); await a2.waitForSelector('text=place of supply alag'); await a2.fill('#pq', 'DMX Controller'); await a2.locator('.hits button').first().click(); await a2.fill('#pq', '')
+await A.c.setOffline(true); await nav(a2, 'Quotation'); await a2.click('text=Nayi quotation'); await a2.fill('#cn', 'Quote Kumar'); await a2.fill('#cp', '98765 43210'); await a2.check('#sh'); await a2.fill('#sha', 'Shop 12, Main Market, Lucknow 226001'); await a2.selectOption('#shs', '09'); await a2.waitForSelector('text=place of supply alag'); await a2.fill('#pq', 'DMX Controller'); await a2.locator('.hits .add').first().click(); await a2.fill('#pq', '')
 await a2.waitForSelector('#save >> text=₹1,180.00'); await a2.fill('#sc', '100'); await a2.selectOption('#sci', '0'); await a2.waitForSelector('#save >> text=₹1,298.00'); await a2.waitForSelector('.toast', { state: 'detached', timeout: 5000 }); await shot(a2, 'phone-quote', { fullPage: true }); await a2.click('#save'); await a2.waitForSelector('h1:text-is("QA/26-27/0001")'); await a2.waitForSelector('.paper img')
 fs.writeFileSync('shots/quote.jpg', Buffer.from((await a2.locator('.paper img').getAttribute('src')).split(',')[1], 'base64'))
 assert.match(await a2.getAttribute('a.btn', 'href'), /^https:\/\/wa\.me\/919876543210\?text=/); await A.c.setOffline(false); ok('quotation made offline, own series')
@@ -66,7 +66,7 @@ await nav(b, 'Report'); await b.waitForSelector('.sum strong:text-is("₹400.00"
 const [rp] = await Promise.all([b.waitForEvent('download'), b.click('text=Report CSV')]); await rp.saveAs('shots/report.csv'); ok('purchase price and report work for both users')
 const C = await person('thief@test.in', { width: 390, height: 844 }); await C.p.waitForSelector('text=permission nahi hai'); assert.ok(!(await C.p.innerText('body')).includes('Ramesh')); ok('outsider account refused')
 // long bill: page breaks
-await nav(b, 'Naya bill'); await b.fill('#pq', 'item'); for (let i = 0; i < 32; i++) await b.locator('.hits button').nth(i).click(); await b.click('#save'); await b.waitForFunction(() => document.querySelectorAll('.paper img').length === 2); ok('long bill goes to 2 pages')
+await nav(b, 'Naya bill'); await b.fill('#pq', 'item'); for (let i = 0; i < 32; i++) await b.locator('.hits .add').first().click(); await b.click('#save'); await b.waitForFunction(() => document.querySelectorAll('.paper img').length === 2); ok('long bill goes to 2 pages')
 const two = await b.locator('.paper img').evaluateAll(x => x.map(i => i.src)); two.forEach((s, i) => fs.writeFileSync(`shots/long${i + 1}.jpg`, Buffer.from(s.split(',')[1], 'base64')))
 await b.emulateMedia({ media: 'print' }); await b.pdf({ path: 'shots/print.pdf', preferCSSPageSize: true })
 console.log('page errors:', errs); await browser.close(); srv.close(); process.exit(errs.length ? 1 : 0)
