@@ -6,4 +6,6 @@ window.BILLBOOK_CONFIG = { firebase: {
   storageBucket: 'king-pixel-led-bill-book.firebasestorage.app',
   messagingSenderId: '808172047507',
   appId: '1:808172047507:web:b5da7cf293e085063ad166'
-} }
+},
+  // reCAPTCHA Enterprise site key (public): lets only this site ask Google AI to read a bill photo.
+  recaptcha: '6LckH1MuAAAAAGfTYmZd7N5HUL-Mkt8BT6YpScDE' }
