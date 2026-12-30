@@ -6,8 +6,8 @@ let serverUp = true
 const srv = http.createServer((q, r) => { if (!serverUp) return q.socket.destroy(); const u = q.url.split('?')[0], f = u === '/config.js' ? 'test/config.emulator.js' : 'dist' + u.replace(/\/$/, '/index.html'); fs.existsSync(f) ? (r.setHeader('content-type', T[f.split('.').pop()] || 'text/plain'), r.end(fs.readFileSync(f))) : (r.statusCode = 404, r.end()) }).listen(5055)
 for (const e of ['a@test.in', 'b@test.in', 'thief@test.in']) await fetch('http://127.0.0.1:9099/identitytoolkit.googleapis.com/v1/accounts:signUp?key=demo', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ email: e, password: 'secret12', returnSecureToken: true }) }).then(r => assert.equal(r.status, 200))
 const demo = JSON.parse(fs.readFileSync('src/demo.json'))
-const many = Array.from({ length: 45 }, (_, i) => ({ id: 'gid://shopify/Product/9' + i, title: 'Item ' + i, productType: i % 2 ? 'wire' : 'Power Supply', variants: { nodes: [{ id: 'gid://shopify/ProductVariant/8' + i, title: 'Default Title', sku: '', price: { amount: String(100 + i) } }], pageInfo: { hasNextPage: false } } }))
-const all = [...demo.map((p, i) => ({ id: 'gid://shopify/Product/' + (i + 1), title: p.t, productType: p.ty, variants: { nodes: p.v.map((v, j) => ({ id: `gid://shopify/ProductVariant/${i}${j}`, title: v.t || 'Default Title', sku: null, price: { amount: v.p.toFixed(1) } })), pageInfo: { hasNextPage: false, endCursor: 'x' } } })), ...many]
+const many = Array.from({ length: 45 }, (_, i) => ({ id: 'gid://shopify/Product/9' + i, title: 'Item ' + i, productType: i % 2 ? 'wire' : 'Power Supply', featuredImage: null, variants: { nodes: [{ id: 'gid://shopify/ProductVariant/8' + i, title: 'Default Title', sku: '', price: { amount: String(100 + i) } }], pageInfo: { hasNextPage: false } } }))
+const all = [...demo.map((p, i) => ({ id: 'gid://shopify/Product/' + (i + 1), title: p.t, productType: p.ty, featuredImage: { url: 'https://cdn.shopify.com/s/files/p' + i + '.png' }, variants: { nodes: p.v.map((v, j) => ({ id: `gid://shopify/ProductVariant/${i}${j}`, title: v.t || 'Default Title', sku: null, price: { amount: v.p.toFixed(1) } })), pageInfo: { hasNextPage: false, endCursor: 'x' } } })), ...many]
 const browser = await chromium.launch({ executablePath: '/opt/pw-browsers/chromium' })
 const errs = [], pgs = []
 process.on('uncaughtException', async e => { console.log('FAIL', e.message.slice(0, 400), e.stack.match(/e2e.mjs:\d+/g)); for (const [i, p] of pgs.entries()) if (!p.isClosed()) { await p.screenshot({ path: `shots/fail${i}.png`, fullPage: true }).catch(() => {}); console.log('VALS', await p.evaluate(() => [...document.querySelectorAll('input,select')].map(e => e.id + '=' + e.value).join(' ') + ' ERR ' + document.querySelector('.err')?.innerText).catch(() => '')); console.log('DUMP', i, await p.evaluate('(' + fs.readFileSync('test/dump.js', 'utf8') + ')()').catch(e => e.message)); console.log('PAGE', i, (await p.innerText('body').catch(() => '')).slice(0, 900)) } console.log(errs); process.exit(1) })
@@ -16,6 +16,7 @@ async function person(email, vp) {
   pgs.push(p); p.on('console', m => m.type() === 'error' && console.log('console', email, m.text().slice(0, 300)))
   p.on('pageerror', e => errs.push(email + ': ' + e.message))
   await c.route('https://hardhatelectronics.myshopify.com/**', r => { const { variables: v } = r.request().postDataJSON(); if (v.n > 10) return r.fulfill({ json: { errors: [{ message: 'Complexity exceeded', extensions: { code: 'MAX_COMPLEXITY_EXCEEDED' } }] } }); const s = +(v.a || 0); r.fulfill({ json: { data: { products: { nodes: all.slice(s, s + v.n), pageInfo: { hasNextPage: s + v.n < all.length, endCursor: String(s + v.n) } } } } }) })
+  await c.route('https://cdn.shopify.com/**', r => r.fulfill({ path: 'public/icon-192.png', headers: { 'access-control-allow-origin': '*', 'content-type': 'image/png' } }))
   await p.goto('http://127.0.0.1:5055/'); await p.fill('#email', email); await p.fill('#password', 'secret12'); await p.click('button.pri')
   return { c, p }
 }
@@ -37,6 +38,7 @@ for (const p of [a, b]) await p.evaluate(() => navigator.serviceWorker.ready)
 await A.c.setOffline(true); await B.c.setOffline(true); serverUp = false
 await a.close(); const a2 = await A.c.newPage(); a2.setDefaultTimeout(8000); pgs.push(a2); a2.on('pageerror', e => errs.push('a2: ' + e.message)); await a2.goto('http://127.0.0.1:5055/')
 await a2.waitForSelector('text=Ramesh Traders'); await a2.waitForSelector('text=Offline'); ok('app reopens offline with bills')
+await nav(a2, 'Naya bill'); await a2.fill('#pq', 'SZ-2000'); await a2.waitForFunction(() => document.querySelector('.hits img.pic')?.naturalWidth > 0); await a2.fill('#pq', ''); await nav(a2, 'Bills'); ok('product photo shows offline')
 await bill(a2, 'Offline Suresh', ['T1000S'], '09'); await a2.waitForSelector('.tot >> text=IGST'); await a2.click('#save'); await a2.waitForSelector('h1:text-is("A/26-27/0002")')
 await a2.waitForSelector('.paper img'); await nav(a2, 'Bills'); await a2.waitForSelector('text=1 bill is device par safe'); await shot(a2, 'phone-bills')
 await bill(b, 'Offline Mohan', ['20 Port Parallel', 'वाईफाई']); await b.click('#save'); await b.waitForSelector('h1:text-is("B/26-27/0001")'); ok('both billed offline, numbers differ')

@@ -2,7 +2,7 @@ import { h, render, Fragment } from 'preact'
 import { useState, useEffect, useMemo, useRef } from 'preact/hooks'
 import { STATES, RATES, calc, problems, gstinOk, fyOf, billNo, today, dmy, money, costOf, profit } from './tax.js'
 import * as S from './store.js'
-import { fetchProducts, loadCatalog, saveCatalog } from './shopify.js'
+import { fetchProducts, loadCatalog, saveCatalog, savePhotos } from './shopify.js'
 import { drawBill, toPdf } from './draw.js'
 
 const DEMO = __DEMO__
@@ -42,6 +42,9 @@ addEventListener('beforeinstallprompt', e => { e.preventDefault(); install = e; 
 addEventListener('appinstalled', () => { install = null; onInstall() })
 const Install = ({ inst }) => inst && <button type="button" onClick={() => { inst.prompt(); install = null; onInstall() }}>Phone me app install karein</button>
 
+// Product photo from Shopify. Without one (or if it does not load) an empty box keeps the rows in line.
+const Pic = ({ src }) => { const [bad, setBad] = useState(''); return src && bad !== src ? <img class="pic" src={src} alt="" width="52" height="52" loading="lazy" crossorigin="anonymous" onError={() => setBad(src)} /> : <span class="pic" aria-hidden="true" /> }
+
 function App() {
   const [user, setUser] = useState(), [shop, setShop] = useState(null), [shopReady, setReady] = useState(false), [tax, setTax] = useState({}), [custs, setCusts] = useState([])
   const [cat, setCat] = useState(null), [sync, setSync] = useState(''), [online, setOnline] = useState(navigator.onLine), [toast, setToast] = useState(''), [letter, setLetter] = useState(S.series()?.letter), [stuck, setStuck] = useState(''), [slow, setSlow] = useState(false), [inst, setInst] = useState(install)
@@ -62,6 +65,8 @@ function App() {
     return () => un.forEach(f => f())
   }, [user?.email])
   useEffect(() => { if (user && !letter) S.claimSeries(user.email).then(setLetter, e => say(errText(e))) }, [user?.email, online])
+  // Runs again on the next open if the internet dropped half way.
+  useEffect(() => { if (user && online && cat?.photos) savePhotos(cat.list).catch(() => {}) }, [user?.email, online, cat])
   const loading = user === undefined || (user && !shopReady)
   useEffect(() => { setSlow(false); if (!loading) return; const t = setTimeout(() => setSlow(true), 12000); return () => clearTimeout(t) }, [!!loading])
   const refresh = async quiet => {
@@ -71,7 +76,7 @@ function App() {
     catch (e) { if (!quiet) say('Shopify se list nahi aayi: ' + e.message) }
     setSync('')
   }
-  useEffect(() => { if (user && online && !DEMO && cat && Date.now() - cat.at > 6 * 36e5) refresh(true) }, [user?.email, online, !!cat])
+  useEffect(() => { if (user && online && !DEMO && cat && (!cat.photos || Date.now() - cat.at > 6 * 36e5)) refresh(true) }, [user?.email, online, !!cat])
 
   const list = useMemo(() => withEdits(cat?.list || [], tax), [cat, tax])
   if (loading) return <main class="mid"><div><p>{stuck || (slow ? 'Internet dheema lag raha hai, isliye der ho rahi hai.' : 'Bill book khul rahi hai…')}</p>{slow && !stuck && <button class="pri" onClick={() => location.reload()}>Dobara koshish karein</button>}{stuck && <button onClick={() => S.logout().then(() => setStuck(''))}>Doosre account se login</button>}</div></main>
@@ -139,6 +144,7 @@ function Editor({ shop, tax, custs, cat, say, go, letter, edit, conv, kind, user
   const from = edit ? edit.from : { name: shop.name, legal: shop.legal || '', addr: shop.addr, state: shop.state, gstin: shop.gstin, phone: shop.phone, email: shop.email, bank: shop.bank, terms: shop.terms }
   const t = useMemo(() => calc({ ...b, from }), [b, shop])
   const hits = useMemo(() => q.trim() ? find(cat, q) : [], [q, cat])
+  const pics = useMemo(() => new Map(cat.flatMap(p => p.v.map(v => [v.id, v.img || p.img]))), [cat])
   const add = ({ p, v }) => { setErrs([]); setB(x => x.lines.some(l => l.vid === v.id) ? x : { ...x, lines: [...x.lines, { vid: v.id, pid: p.id, name: p.t + (v.t ? ' - ' + v.t : ''), qty: 1, unit: 'pcs', price: v.p, inc: incFor(tax, shop, p.id), disc: '', ...taxFor(tax, shop, p.id, p.ty) }] }) }
   const step = (vid, d) => { setErrs([]); setB(x => ({ ...x, lines: x.lines.flatMap(l => l.vid !== vid ? [l] : +l.qty + d > 0 ? [{ ...l, qty: +l.qty + d }] : []) })) }
   const again = () => { setQ(''); document.getElementById('pq').focus() }
@@ -177,11 +183,11 @@ function Editor({ shop, tax, custs, cat, say, go, letter, edit, conv, kind, user
     </section>
     <section><h2>Items</h2>
       <div class="srch"><input id="pq" type="search" placeholder={cat.length ? 'Product dhoondhein' : 'Product list abhi khaali hai'} aria-label="Product dhoondhein" autocomplete="off" value={q} onFocus={e => e.target.select()} onInput={e => setQ(e.target.value)} />
-        {q.trim() && <><ul class="hits">{hits.slice(0, 40).map(x => { const l = b.lines.find(l => l.vid === x.v.id), nm = x.p.t + (x.v.t ? ' ' + x.v.t : ''); return <li key={x.v.id} class={l ? 'in-bill' : ''}><span>{x.p.t}{x.v.t && <small>{x.v.t}</small>}<b>₹{money(x.v.p * 100)}</b></span>
+        {q.trim() && <><ul class="hits">{hits.slice(0, 40).map(x => { const l = b.lines.find(l => l.vid === x.v.id), nm = x.p.t + (x.v.t ? ' ' + x.v.t : ''); return <li key={x.v.id} class={l ? 'in-bill' : ''}><Pic src={x.v.img || x.p.img} /><span class="nmx">{x.p.t}{x.v.t && <small>{x.v.t}</small>}<b>₹{money(x.v.p * 100)}</b></span>
           {l ? <span class="step"><button aria-label={nm + ' kam karein'} onClick={() => step(x.v.id, -1)}>−</button><output aria-label="Qty">{l.qty}</output><button aria-label={nm + ' zyada karein'} onClick={() => step(x.v.id, 1)}>+</button></span> : <button class="add" aria-label={nm + ' add karein'} onClick={() => add(x)}>+ Add</button>}</li> })}{!hits.length && <li class="none">Nahi mila. Neeche "Apna item" se jod sakte hain.</li>}{hits.length > 40 && <li class="none">Aur {hits.length - 40} mile, thoda aur likhein.</li>}</ul>
           <div class="hb"><span>{b.lines.length ? b.lines.length + ' item jud gaye' : 'Abhi koi item nahi juda'}</span><button onClick={again}>Dusra dhoondhein</button><button class="pri" onClick={() => setQ('')}>Ho gaya</button></div></>}</div>
       <ol class="lines">{b.lines.map((l, i) => <li key={l.vid || i}>
-        <div class="top"><textarea id={'n' + i} class="nm" rows="2" aria-label="Item ka naam" value={l.name} onInput={e => line(i, { name: e.target.value })} /><button class="x" aria-label="Hatayein" onClick={() => up({ lines: b.lines.filter((_, j) => j !== i) })}>×</button></div>
+        <div class="top">{l.pid && <Pic src={pics.get(l.vid)} />}<textarea id={'n' + i} class="nm" rows="2" aria-label="Item ka naam" value={l.name} onInput={e => line(i, { name: e.target.value })} /><button class="x" aria-label="Hatayein" onClick={() => up({ lines: b.lines.filter((_, j) => j !== i) })}>×</button></div>
         <div class="nums">
           <Field label="Qty" id={'q' + i}><span class="step"><button aria-label="Kam" onClick={() => line(i, { qty: Math.max(1, +l.qty - 1) })}>−</button><input id={'q' + i} inputmode="decimal" value={l.qty} onInput={e => line(i, { qty: e.target.value })} /><button aria-label="Zyada" onClick={() => line(i, { qty: +l.qty + 1 })}>+</button></span></Field>
           <Field label="Rate (₹)" id={'r' + i} inputmode="decimal" value={l.price} onInput={e => line(i, { price: e.target.value })} />
@@ -269,7 +275,7 @@ function ProductRow({ p, raw, o, shop, onSave }) {
   const min = Math.min(...p.v.map(v => v.p)), inc = o.inc ?? (shop.inclusive !== false), edited = o.n || Object.values(o.p || {}).some(x => x != null)
   const bad = p.v.some(v => !(+f.p[v.id] >= 0) || f.p[v.id] === '' || !(+f.c[v.id] >= 0)), some = Object.values(f.c).find(x => x !== ''), done = p.v.filter(v => o.c?.[v.id] != null).length
   const save = () => { onSave({ n: f.n.trim() && f.n.trim() !== raw.t ? f.n.trim() : null, h: f.h, r: f.r === '' ? null : +f.r, inc: f.inc === '' ? null : f.inc === '1', cinc: f.cinc === '1', c: Object.fromEntries(raw.v.map(v => [v.id, f.c[v.id] === '' ? null : +f.c[v.id]])), p: Object.fromEntries(raw.v.map(v => [v.id, +f.p[v.id] === v.p ? null : +f.p[v.id]])) }); setOpen(false) }
-  return <li class={'pr' + (open ? ' open' : '')}><button class="ph" aria-expanded={open} onClick={() => { setF(init()); setOpen(!open) }}><span>{p.t}<small>{p.ty} · {p.v.length > 1 ? p.v.length + ' options, ' : ''}₹{money(min * 100)}{p.v.length > 1 ? ' se' : ''} · GST {inc ? 'shaamil' : 'alag'}{edited ? ' · app me badla hua' : ''} · {done === p.v.length ? 'purchase bhara hai' : done ? `purchase ${done}/${p.v.length} bhara` : 'purchase khaali'}</small></span><b>{open ? 'Band karein' : 'Edit'}</b></button>
+  return <li class={'pr' + (open ? ' open' : '')}><button class="ph" aria-expanded={open} onClick={() => { setF(init()); setOpen(!open) }}><Pic src={p.img} /><span class="nmx">{p.t}<small>{p.ty} · {p.v.length > 1 ? p.v.length + ' options, ' : ''}₹{money(min * 100)}{p.v.length > 1 ? ' se' : ''} · GST {inc ? 'shaamil' : 'alag'}{edited ? ' · app me badla hua' : ''} · {done === p.v.length ? 'purchase bhara hai' : done ? `purchase ${done}/${p.v.length} bhara` : 'purchase khaali'}</small></span><b>{open ? 'Band karein' : 'Edit'}</b></button>
     {open && <div class="pe"><div class="grid">
       <Field label="Naam" id={'en' + p.id} wide value={f.n} onInput={e => setF({ ...f, n: e.target.value })} />
       <Field label="Sale price me GST" id={'ei' + p.id}><select id={'ei' + p.id} value={f.inc} onChange={e => setF({ ...f, inc: e.target.value })}><option value="">Default ({shop.inclusive !== false ? 'shaamil hai' : 'alag lagega'})</option><option value="1">Shaamil hai</option><option value="0">Alag lagega</option></select></Field>
