@@ -38,7 +38,8 @@ const cacheFirst = (read, listen, cb) => {
   read().then(s => { if (!live && !off && (s.size || s.docs === undefined || !navigator.onLine)) cb(s) }, () => {})
   return () => { off = true; stop() }
 }
-export const watchDoc = (path, cb) => cacheFirst(() => getDocFromCache(doc(db, path)), f => onSnapshot(doc(db, path), f, e => fail(e)), s => cb(s.data() || null, s.metadata.fromCache))
+// Metadata changes matter: for a document that does not exist yet, "the server agrees" arrives only as one.
+export const watchDoc = (path, cb) => cacheFirst(() => getDocFromCache(doc(db, path)), f => onSnapshot(doc(db, path), live, f, e => fail(e)), s => cb(s.data() || null, s.metadata.fromCache))
 export const watchCustomers = cb => cacheFirst(() => getDocsFromCache(collection(db, 'customers')), f => onSnapshot(collection(db, 'customers'), f, e => fail(e)), s => cb(s.docs.map(d => ({ id: d.id, ...d.data() }))))
 export const watchBills = (name, from, to, cb) => {
   const q = query(collection(db, name), where('date', '>=', from), where('date', '<=', to), orderBy('date', 'desc'))

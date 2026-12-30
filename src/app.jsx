@@ -36,9 +36,15 @@ async function saveFile(blob, filename) {
 const Field = ({ label, id, children, wide, ...p }) => <label class={'f' + (wide ? ' wide' : '')} for={id}><span>{label}</span>{children || <input id={id} {...p} />}</label>
 const StateSel = ({ id, value, onChange }) => <select id={id} value={value} onChange={e => onChange(e.target.value)}>{Object.entries(STATES).sort((a, b) => a[1].localeCompare(b[1])).map(([k, v]) => <option value={k}>{v} ({k})</option>)}</select>
 
+// Chrome offers the install prompt once; keep it so a button can show it.
+let install = null, onInstall = () => {}
+addEventListener('beforeinstallprompt', e => { e.preventDefault(); install = e; onInstall() })
+addEventListener('appinstalled', () => { install = null; onInstall() })
+const Install = ({ inst }) => inst && <button type="button" onClick={() => { inst.prompt(); install = null; onInstall() }}>Phone me app install karein</button>
+
 function App() {
   const [user, setUser] = useState(), [shop, setShop] = useState(null), [shopReady, setReady] = useState(false), [tax, setTax] = useState({}), [custs, setCusts] = useState([])
-  const [cat, setCat] = useState(null), [sync, setSync] = useState(''), [online, setOnline] = useState(navigator.onLine), [toast, setToast] = useState(''), [letter, setLetter] = useState(S.series()?.letter), [stuck, setStuck] = useState('')
+  const [cat, setCat] = useState(null), [sync, setSync] = useState(''), [online, setOnline] = useState(navigator.onLine), [toast, setToast] = useState(''), [letter, setLetter] = useState(S.series()?.letter), [stuck, setStuck] = useState(''), [slow, setSlow] = useState(false), [inst, setInst] = useState(install)
   const [view, setView] = useState({ v: 'bills' })
   const timer = useRef(), say = m => { setToast(m); clearTimeout(timer.current); timer.current = setTimeout(() => setToast(''), 4500) }
   const go = (v, x = {}) => { setView({ v, ...x }); history.pushState({ v, ...x }, '', '#' + v); scrollTo(0, 0) }
@@ -47,6 +53,7 @@ function App() {
     const on = () => { setOnline(navigator.onLine); if (navigator.onLine) setTimeout(S.kick, 500) }, pop = e => setView(e.state || { v: 'bills' })
     addEventListener('online', on); addEventListener('offline', on); addEventListener('popstate', pop)
     loadCatalog().then(c => setCat(c || { at: 0, list: DEMO ? __DEMO_PRODUCTS__ : [] }))
+    onInstall = () => setInst(install)
     return S.watchUser(setUser)
   }, [])
   useEffect(() => {
@@ -55,6 +62,8 @@ function App() {
     return () => un.forEach(f => f())
   }, [user?.email])
   useEffect(() => { if (user && !letter) S.claimSeries(user.email).then(setLetter, e => say(errText(e))) }, [user?.email, online])
+  const loading = user === undefined || (user && !shopReady)
+  useEffect(() => { setSlow(false); if (!loading) return; const t = setTimeout(() => setSlow(true), 12000); return () => clearTimeout(t) }, [!!loading])
   const refresh = async quiet => {
     if (DEMO) return say('Demo me sirf 8 products hain. Asli app me poori Shopify list aayegi.')
     setSync('Shopify se products aa rahe hain…')
@@ -65,9 +74,9 @@ function App() {
   useEffect(() => { if (user && online && !DEMO && cat && Date.now() - cat.at > 6 * 36e5) refresh(true) }, [user?.email, online, !!cat])
 
   const list = useMemo(() => withEdits(cat?.list || [], tax), [cat, tax])
-  if (user === undefined || (user && !shopReady)) return <main class="mid"><div><p>{stuck || 'Bill book khul rahi hai…'}</p>{stuck && <button onClick={() => S.logout().then(() => setStuck(''))}>Doosre account se login</button>}</div></main>
-  if (!user) return <Login />
-  const ctx = { shop, tax, custs, cat: list, raw: cat?.list || [], catAt: cat?.at, sync, refresh, say, go, letter, online, user }
+  if (loading) return <main class="mid"><div><p>{stuck || (slow ? 'Internet dheema lag raha hai, isliye der ho rahi hai.' : 'Bill book khul rahi hai…')}</p>{slow && !stuck && <button class="pri" onClick={() => location.reload()}>Dobara koshish karein</button>}{stuck && <button onClick={() => S.logout().then(() => setStuck(''))}>Doosre account se login</button>}</div></main>
+  if (!user) return <Login inst={inst} />
+  const ctx = { shop, tax, custs, cat: list, raw: cat?.list || [], catAt: cat?.at, sync, refresh, say, go, letter, online, user, inst }
   const tabs = [['bills', 'Bills'], ['new', 'Naya bill'], ['quotes', 'Quotation'], ['products', 'Products'], ['report', 'Report']]
   return <>
     <header><div class="in"><b>{shop.name}</b><span class={'net ' + (online ? 'on' : '')}>{DEMO ? 'Demo' : online ? 'Online' : 'Offline'}</span>
@@ -78,14 +87,14 @@ function App() {
   </>
 }
 
-function Login() {
+function Login({ inst }) {
   const [msg, setMsg] = useState(''), [busy, setBusy] = useState(false), em = useRef(), pw = useRef()
   const go = async e => { e.preventDefault(); setBusy(true); setMsg(''); try { await S.login(em.current.value, pw.current.value) } catch (x) { setMsg(errText(x)); setBusy(false) } }
   return <main class="mid"><form class="login" onSubmit={go}><h1>Bill book</h1><p>Ek baar login karein. Uske baad app bina internet ke bhi khulega.</p>
     <label class="f"><span>Email</span><input id="email" type="email" autocomplete="username" required ref={em} /></label>
     <label class="f"><span>Password</span><input id="password" type="password" autocomplete="current-password" required ref={pw} /></label>
     {msg && <p class="err">{msg}</p>}<button class="pri" disabled={busy}>Login</button>
-    <button type="button" class="link" onClick={() => em.current.value ? S.forgot(em.current.value).then(() => setMsg('Password badalne ka email bhej diya.'), x => setMsg(errText(x))) : setMsg('Pehle email likhein.')}>Password bhool gaye?</button></form></main>
+    <button type="button" class="link" onClick={() => em.current.value ? S.forgot(em.current.value).then(() => setMsg('Password badalne ka email bhej diya.'), x => setMsg(errText(x))) : setMsg('Pehle email likhein.')}>Password bhool gaye?</button><Install inst={inst} /></form></main>
 }
 
 const periods = () => {
@@ -286,7 +295,7 @@ function Products({ cat, raw, catAt, tax, shop, sync, refresh, say }) {
       {rows.length > n && <button onClick={() => setN(n + 100)}>Aur dikhayein ({rows.length - n})</button>}</section></div>
 }
 
-function Settings({ shop, say, letter, user }) {
+function Settings({ shop, say, letter, user, inst }) {
   const [s, setS] = useState(shop), [err, setErr] = useState(''), up = k => e => { setErr(''); const v = e.target.value; setS(s => ({ ...s, [k]: v })) }, seen = useRef(JSON.stringify(shop))
   useEffect(() => { const n = JSON.stringify(shop); setS(s => JSON.stringify(s) === seen.current ? shop : s); seen.current = n }, [shop])
   const save = () => {
@@ -303,7 +312,11 @@ function Settings({ shop, say, letter, user }) {
     <Field label="Default GST" id="sr"><select id="sr" value={s.rate} onChange={e => { const rate = +e.target.value; setS(s => ({ ...s, rate })) }}>{RATES.map(r => <option value={r}>{r}%</option>)}</select></Field>
     <label class="chk"><input id="si" type="checkbox" checked={s.inclusive} onChange={e => { const inclusive = e.target.checked; setS(s => ({ ...s, inclusive })) }} />Shopify ke rate me GST shaamil hai</label></div>{err && <p class="err" role="alert">{err}</p>}<button class="pri" onClick={save}>Save karein</button></section>
     <section><h2>Yeh device</h2><p>Is device ke bill <b>{letter || '…'}</b> series me bante hain, jaise {billNo(letter || 'A', fyOf(today()), 1)}. Har device ki series alag hai, isliye do log offline bhi bill banayein to number kabhi takrayega nahi.</p>
-      {!DEMO && <><p>Login: {user.email}</p><button onClick={() => navigator.onLine ? S.logout().catch(e => say(errText(e))) : say('Logout ke liye internet on karein, taaki saare bill sync ho jayein.')}>Logout</button></>}</section></div>
+      {!DEMO && <><p><Install inst={inst} /></p><p>Login: {user.email}</p><button onClick={() => navigator.onLine ? S.logout().catch(e => say(errText(e))) : say('Logout ke liye internet on karein, taaki saare bill sync ho jayein.')}>Logout</button></>}</section></div>
 }
 render(<App />, document.getElementById('app'))
-if (!DEMO && 'serviceWorker' in navigator) navigator.serviceWorker.register('sw.js')
+if (!DEMO && 'serviceWorker' in navigator) {
+  // A new version shows at once on the bill list; anywhere else it waits for the next open, so nothing typed is lost.
+  if (navigator.serviceWorker.controller) navigator.serviceWorker.addEventListener('controllerchange', () => { if (['', '#bills'].includes(location.hash) && !document.querySelector('.login')) location.reload() }, { once: true })
+  navigator.serviceWorker.register('sw.js')
+}
