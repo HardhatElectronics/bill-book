@@ -44,6 +44,7 @@ addEventListener('beforeinstallprompt', e => { e.preventDefault(); install = e; 
 addEventListener('appinstalled', () => { install = null; onInstall() })
 const Install = ({ inst }) => inst && <button type="button" onClick={() => { inst.prompt(); install = null; onInstall() }}>Phone me app install karein</button>
 
+const usePics = cat => useMemo(() => new Map(cat.flatMap(p => p.v.map(v => [v.id, v.img || p.img]))), [cat])
 // Product photo from Shopify. Without one (or if it does not load) an empty box keeps the rows in line.
 const Pic = ({ src }) => { const [bad, setBad] = useState(''); return src && bad !== src ? <img class="pic" src={src} alt="" width="52" height="52" loading="lazy" crossorigin="anonymous" onError={() => setBad(src)} /> : <span class="pic" aria-hidden="true" /> }
 
@@ -176,7 +177,7 @@ function Editor({ shop, tax, custs, cat, say, go, letter, edit, conv, kind, user
   const from = edit ? edit.from : { name: shop.name, legal: shop.legal || '', addr: shop.addr, state: shop.state, gstin: shop.gstin, phone: shop.phone, email: shop.email, bank: shop.bank, terms: shop.terms }
   const t = useMemo(() => calc({ ...b, from }), [b, shop])
   const hits = useMemo(() => q.trim() ? find(cat, q) : [], [q, cat])
-  const pics = useMemo(() => new Map(cat.flatMap(p => p.v.map(v => [v.id, v.img || p.img]))), [cat])
+  const pics = usePics(cat)
   const add = ({ p, v }) => { setErrs([]); setB(x => x.lines.some(l => l.vid === v.id) ? x : { ...x, lines: [...x.lines, { vid: v.id, pid: p.id, name: p.t + (v.t ? ' - ' + v.t : ''), qty: 1, unit: 'pcs', price: v.p, inc: incFor(tax, shop, p.id), disc: '', ...taxFor(tax, shop, p.id, p.ty) }] }) }
   const step = (vid, d) => { setErrs([]); setB(x => ({ ...x, lines: x.lines.flatMap((l, i) => i !== x.lines.findIndex(l => l.vid === vid) ? [l] : +l.qty + d > 0 ? [{ ...l, qty: +l.qty + d }] : []) })) }
   const lineOf = ({ p, v }) => ({ vid: v.id, pid: p.id, name: p.t + (v.t ? ' - ' + v.t : ''), unit: 'pcs', price: v.p, inc: incFor(tax, shop, p.id), ...taxFor(tax, shop, p.id, p.ty) })
@@ -200,7 +201,7 @@ function Editor({ shop, tax, custs, cat, say, go, letter, edit, conv, kind, user
     const u = b.buyer; let id, no, base
     if (edit) { id = edit.id; no = edit.no; base = { status: edit.status, by: edit.by, at: edit.at, editedBy: user.email, editedAt: Date.now() } }
     else { const fy = fyOf(b.date), s = S.nextSeq(quote ? 'Q' + fy : fy); no = billNo((quote ? 'Q' : '') + s.letter, fy, s.n); id = no.replaceAll('/', '-'); base = { status: 'ok', by: user.email, at: Date.now() } }
-    const bill = { id, no, kind, ...(quote ? { valid: b.valid || '', ...(edit?.billNo ? { billNo: edit.billNo } : {}) } : conv ? { quoteNo: conv.no } : edit?.quoteNo ? { quoteNo: edit.quoteNo } : {}), ...base, date: b.date, from, buyer: { ...u, name: u.name.trim() }, ship: b.ship || null, shipAmt: +b.shipAmt || 0, shipInc: b.shipInc !== false, inclusive: b.inclusive, lines: b.lines.map(({ ph, ...l }) => ({ ...l, inc: l.inc ?? b.inclusive, cost: l.pid ? l.cost ?? costOf(tax, l.pid, l.vid, l.rate) : l.cost == null || l.cost === '' ? null : +l.cost, qty: +l.qty, price: +l.price, disc: +l.disc || 0, hsn: String(l.hsn || '') })), paid: quote ? 0 : b.full ? t.grand / 100 : +b.paid || 0, mode: b.mode, note: b.note }
+    const bill = { id, no, kind, ...(quote ? { valid: b.valid || '', ...(edit?.billNo ? { billNo: edit.billNo } : {}) } : conv ? { quoteNo: conv.no } : edit?.quoteNo ? { quoteNo: edit.quoteNo } : {}), ...base, date: b.date, from, buyer: { ...u, name: u.name.trim() }, ship: b.ship || null, shipAmt: +b.shipAmt || 0, shipInc: b.shipInc !== false, inclusive: b.inclusive, lines: b.lines.map(({ ph, ...l }) => ({ ...l, img: pics.get(l.vid) || l.img || '', inc: l.inc ?? b.inclusive, cost: l.pid ? l.cost ?? costOf(tax, l.pid, l.vid, l.rate) : l.cost == null || l.cost === '' ? null : +l.cost, qty: +l.qty, price: +l.price, disc: +l.disc || 0, hsn: String(l.hsn || '') })), paid: quote ? 0 : b.full ? t.grand / 100 : +b.paid || 0, mode: b.mode, note: b.note }
     S.saveBill(bill)
     if (conv) S.patchBill(conv, { billNo: no })
     const key = (u.gstin || u.phone || u.name).trim().toLowerCase().replace(/[^\p{L}\p{N}]+/gu, '-').slice(0, 80)
@@ -266,10 +267,11 @@ function Editor({ shop, tax, custs, cat, say, go, letter, edit, conv, kind, user
 }
 
 const COPIES = ['ORIGINAL FOR RECIPIENT', 'DUPLICATE FOR TRANSPORTER', 'TRIPLICATE FOR SUPPLIER']
-function BillView({ first, go, say }) {
+function BillView({ first, go, say, cat }) {
+  const now = usePics(cat)
   const [b, setB] = useState(first), [copy, setCopy] = useState(COPIES[0]), [imgs, setImgs] = useState([]), [ask, setAsk] = useState(false), pages = useRef([]), pdf = useRef(null)
   useEffect(() => S.watchBill(first, d => setB(o => JSON.stringify(o) === JSON.stringify(d) ? o : d)), [first.id])
-  useEffect(() => { let off = false; pdf.current = null; drawBill(b, copy, DEMO).then(async p => { if (off) return; pages.current = p; setImgs(p.map(c => c.toDataURL('image/jpeg', .85))); const x = await toPdf(p); if (!off) pdf.current = x }); return () => { off = true } }, [b, copy])
+  useEffect(() => { let off = false; pdf.current = null; drawBill({ ...b, lines: b.lines.map(l => ({ ...l, img: now.get(l.vid) || l.img || '' })) }, copy, DEMO).then(async p => { if (off) return; pages.current = p; setImgs(p.map(c => c.toDataURL('image/jpeg', .85))); const x = await toPdf(p); if (!off) pdf.current = x }); return () => { off = true } }, [b, copy, now])
   const t = calc(b), left = t.grand - Math.round((+b.paid || 0) * 100), name = b.no.replaceAll('/', '-') + '.pdf', dead = b.status === 'cancelled', quote = b.kind === 'quote'
   const digits = (b.buyer.phone || '').replace(/\D/g, '').replace(/^0+/, ''), wa = digits.length === 10 ? '91' + digits : digits.length > 10 ? digits : ''
   const msg = `Namaste${b.buyer.name ? ' ' + b.buyer.name : ''}, ${b.from.name} ${quote ? 'ki quotation' : 'ka bill'} ${b.no}: ₹${money(t.grand)}${quote && b.valid ? `, ${dmy(b.valid)} tak valid` : ''}.`

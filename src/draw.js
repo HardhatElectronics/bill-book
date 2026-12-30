@@ -3,8 +3,16 @@ import { calc, money, words, STATES, stateTaxName, dmy } from './tax.js'
 const W = 1240, H = 1754, M = 60, S = 1.5, F = 'Mukta, "Noto Sans Devanagari", sans-serif'
 const INK = '#1c1414', RED = '#9c1a1f', LINE = '#cdbfbb', TINT = '#fbf1ee'
 
+// Product photos. On a weak network a photo that takes over 4 s is left out, so the PDF never waits for long.
+const photos = new Map()
+const photo = src => photos.get(src) || new Promise(ok => {
+  const i = new Image(), done = v => { clearTimeout(t); ok(v) }, t = setTimeout(() => done(null), 4000)
+  i.crossOrigin = 'anonymous'; i.onload = () => { photos.set(src, i); done(i) }; i.onerror = () => done(null); i.src = src
+})
+
 export async function drawBill(b, copy = 'ORIGINAL FOR RECIPIENT', sample = false) {
   await Promise.all([400, 600, 700].flatMap(w => ['अ₹', 'A'].map(s => document.fonts.load(`${w} 20px Mukta`, s)))).catch(() => {})
+  const pics = await Promise.all(b.lines.map(l => l.img ? photo(l.img) : null)), P = 60, dx = pics.some(Boolean) ? P + 12 : 0
   const t = calc(b), quote = b.kind === 'quote', pages = []; let c, y
   const text = (s, x, yy, { size = 20, w = 400, a = 'left', col = INK } = {}) => { c.font = `${w} ${size}px ${F}`; c.textAlign = a; c.fillStyle = col; c.fillText(s, x, yy) }
   const wrap = (s, width, size, w = 400) => {
@@ -58,11 +66,15 @@ export async function drawBill(b, copy = 'ORIGINAL FOR RECIPIENT', sample = fals
   y = Math.max(e1, e2) + 4
   head()
   t.lines.forEach((l, i) => {
-    const nm = wrap(l.name, 430, 19), h = nm.length * 25 + 16
+    const pic = pics[i], nm = wrap(l.name, 430 - dx, 19), h = Math.max(nm.length * 25 + 16, pic ? P + 12 : 0)
     if (room(h + 10)) head()
     if (i % 2) { c.fillStyle = TINT; c.fillRect(M, y, W - 2 * M, h) }
     const v = [i + 1, null, l.hsn, l.shipping ? '' : `${+l.qty} ${l.unit || 'pcs'}`, money(l.unitPaise), +l.disc ? +l.disc + '%' : '', money(l.taxable), +l.rate + '%', money(l.total)]
-    cols.forEach(([, x, a], k) => k === 1 ? nm.forEach((s, j) => text(s, x, y + 26 + j * 25, { size: 19 })) : text(String(v[k] ?? ''), x, y + 26, { size: 18, a }))
+    cols.forEach(([, x, a], k) => k === 1 ? nm.forEach((s, j) => text(s, x + dx, y + 26 + j * 25, { size: 19 })) : text(String(v[k] ?? ''), x, y + 26, { size: 18, a }))
+    if (pic) { // whole photo, never stretched
+      const k = P / Math.max(pic.width, pic.height), w = pic.width * k, hh = pic.height * k
+      c.imageSmoothingQuality = 'high'; c.drawImage(pic, M + 44 + (P - w) / 2, y + 6 + (P - hh) / 2, w, hh)
+    }
     y += h; rule(y, LINE, 1)
   })
   // totals
